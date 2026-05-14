@@ -31,6 +31,20 @@ vi.mock("../src/db/source-events", () => ({
   createAgentSourceEvent: vi.fn().mockResolvedValue(999),
 }));
 
+const userMockState = vi.hoisted(() => ({ currentCurrency: "PHP" }));
+
+vi.mock("../src/db/users", () => ({
+  getUserById: vi.fn().mockImplementation(async (_env: Env, userId: number) => ({
+    id: userId,
+    telegram_user_id: 12345,
+    telegram_chat_id: 12345,
+    timezone: "Asia/Manila",
+    currency: userMockState.currentCurrency,
+    onboarding_step: "completed",
+    tier: "premium",
+  })),
+}));
+
 vi.mock("../src/ai/openai", () => ({
   searchExpensesBySemantic: vi.fn().mockResolvedValue([]),
   generateEmbedding: vi.fn().mockResolvedValue([0.1, 0.2, 0.3]),
@@ -59,6 +73,10 @@ describe("createAgentTools", () => {
   const userId = 42;
   const timezone = "Asia/Manila";
   const currency = "PHP";
+
+  beforeEach(() => {
+    userMockState.currentCurrency = currency;
+  });
 
   it("returns exactly 4 tools", () => {
     const tools = createAgentTools(createMockEnv(), userId, 12345, timezone, currency);
@@ -107,7 +125,7 @@ describe("createAgentTools", () => {
     const logTool = tools[0] as any;
     await logTool.execute({
       amount: 17.22,
-      currency: "SGD",
+      currency,
       description: "tada transport",
       tags: ["transport"],
     });
@@ -119,7 +137,7 @@ describe("createAgentTools", () => {
       userId,
       42, // original sourceEventId
       1722,
-      "SGD",
+      currency,
       "tada transport",
       ["transport"],
       expect.any(String),
@@ -139,7 +157,7 @@ describe("createAgentTools", () => {
     // First expense: should use original sourceEventId
     await logTool.execute({
       amount: 5,
-      currency: "SGD",
+      currency,
       description: "coffee",
       tags: ["coffee"],
     });
@@ -147,7 +165,7 @@ describe("createAgentTools", () => {
     // Second expense: should create synthetic sourceEventId
     await logTool.execute({
       amount: 12,
-      currency: "SGD",
+      currency,
       description: "lunch",
       tags: ["food"],
     });
@@ -197,6 +215,10 @@ describe("createAgentTools", () => {
 
   it("edit_expense updates occurred_at_utc when occurred_at is provided", async () => {
     const { updateExpense } = await import("../src/db/expenses");
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStr = yesterday.toISOString().slice(0, 10);
+
     const tools = createAgentTools(createMockEnv(), userId, 12345, timezone, currency);
     const editTool = tools[1] as any;
     await editTool.execute({
@@ -204,12 +226,12 @@ describe("createAgentTools", () => {
       amount: null,
       description: null,
       tags: null,
-      occurred_at: "2026-03-10",
+      occurred_at: yesterdayStr,
     });
     const calls = vi.mocked(updateExpense).mock.calls;
     const updates = calls[calls.length - 1][3];
     expect(updates).toHaveProperty("occurred_at_utc");
-    expect(updates.occurred_at_utc).toContain("2026-03-10");
+    expect(updates.occurred_at_utc).toContain(yesterdayStr);
   });
 
   it("edit_expense does not update occurred_at_utc when occurred_at is null", async () => {
@@ -238,11 +260,30 @@ describe("createAgentTools", () => {
     const logTool = tools[0] as any;
     const result = await logTool.execute({
       amount: 18,
-      currency: "SGD",
+      currency,
       description: "Lunch",
       tags: ["food"],
     });
     expect(result).toContain("ID");
+  });
+
+  it("log_expense rejects currency that differs from current DB profile", async () => {
+    const { insertExpense } = await import("../src/db/expenses");
+    userMockState.currentCurrency = "SGD";
+    vi.mocked(insertExpense).mockClear();
+
+    const tools = createAgentTools(createMockEnv(), userId, 12345, timezone, currency);
+    const logTool = tools[0] as any;
+    const result = await logTool.execute({
+      amount: 17.5,
+      currency: "PHP",
+      description: "Lunch",
+      tags: ["food"],
+    });
+
+    expect(result).toContain("account currency is SGD");
+    expect(result).toContain("didn't log");
+    expect(insertExpense).not.toHaveBeenCalled();
   });
 
   it("get_financial_report includes expense IDs in output", async () => {
@@ -279,21 +320,24 @@ describe("createAgentTools", () => {
   it("log_expense uses occurred_at date when provided", async () => {
     const { insertExpense } = await import("../src/db/expenses");
     vi.mocked(insertExpense).mockResolvedValueOnce(50);
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayStr = yesterday.toISOString().slice(0, 10);
 
     const tools = createAgentTools(createMockEnv(), userId, 12345, timezone, currency);
     const logTool = tools[0] as any;
     await logTool.execute({
       amount: 18,
-      currency: "SGD",
+      currency,
       description: "Lunch",
       tags: ["food"],
-      occurred_at: "2026-03-10",
+      occurred_at: yesterdayStr,
     });
 
     const calls = vi.mocked(insertExpense).mock.calls;
     const occurredAtUtc = calls[calls.length - 1][7] as string;
     // Should use the provided date, not "now"
-    expect(occurredAtUtc).toContain("2026-03-10");
+    expect(occurredAtUtc).toContain(yesterdayStr);
   });
 
   it("log_expense rejects occurred_at more than 30 days in the past", async () => {
@@ -304,7 +348,7 @@ describe("createAgentTools", () => {
     const logTool = tools[0] as any;
     await logTool.execute({
       amount: 5,
-      currency: "SGD",
+      currency,
       description: "Coffee",
       tags: ["coffee"],
       occurred_at: "2025-01-01",
@@ -324,7 +368,7 @@ describe("createAgentTools", () => {
     const logTool = tools[0] as any;
     await logTool.execute({
       amount: 10,
-      currency: "SGD",
+      currency,
       description: "Future lunch",
       tags: [],
       occurred_at: "2099-01-01",
@@ -348,7 +392,7 @@ describe("createAgentTools", () => {
     const logTool = tools[0] as any;
     await logTool.execute({
       amount: 18,
-      currency: "SGD",
+      currency,
       description: "Lunch",
       tags: ["food"],
       occurred_at: yesterdayStr,
@@ -535,7 +579,7 @@ describe("createAgentTools", () => {
     const logTool = tools[0] as any;
     await logTool.execute({
       amount: 5,
-      currency: "SGD",
+      currency,
       description: "Coffee",
       tags: ["coffee"],
     });

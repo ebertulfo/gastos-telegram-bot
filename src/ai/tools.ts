@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { insertExpense, updateExpense, deleteExpense, getExpenses } from "../db/expenses";
 import { createAgentSourceEvent } from "../db/source-events";
+import { getUserById } from "../db/users";
 import { parseTotalsPeriod, periodLabel, type TotalsPeriod } from "../totals";
 import { searchExpensesBySemantic, generateEmbedding } from "./openai";
 
@@ -15,6 +16,13 @@ import { searchExpensesBySemantic, generateEmbedding } from "./openai";
 // ------------------------------------------------------------------------------------------------
 
 const PERIODS = ["today", "yesterday", "thisweek", "lastweek", "thismonth", "lastmonth", "thisyear", "lastyear"] as const;
+const ISO_CURRENCY_CODE = /^[A-Z]{3}$/;
+
+function normalizeCurrencyCode(value: string | null | undefined): string | null {
+    if (!value) return null;
+    const normalized = value.trim().toUpperCase();
+    return ISO_CURRENCY_CODE.test(normalized) ? normalized : null;
+}
 
 function formatShortDate(isoString: string): string {
     const date = new Date(isoString);
@@ -57,13 +65,28 @@ export function createAgentTools(env: Env, userId: number, telegramId: number, t
         description: "Log a new expense for the authenticated user. Use this when the user wants to record a purchase or payment.",
         parameters: z.object({
             amount: z.number().describe("The expense amount in major currency units (e.g. 12.50)"),
-            currency: z.string().length(3).default(currency).describe("3-letter currency code, defaults to user's currency"),
+            currency: z.string().length(3).nullable().optional().describe("3-letter currency code. Omit this unless the user explicitly wrote a currency."),
             description: z.string().max(50).describe("Short description of the expense"),
             tags: z.array(z.string()).max(5).default([]).describe("Up to 5 tags for the expense. Use lowercase. Extract from context."),
             occurred_at: z.string().nullable().default(null).describe("ISO date (YYYY-MM-DD) when the expense occurred, or null for today. Use this when the user says 'yesterday', 'last Monday', etc."),
         }),
         execute: async (input) => {
-            const dedupeKey = `${input.description}|${input.amount}|${input.currency}`;
+            const currentUser = await getUserById(env, userId);
+            const currentCurrency = normalizeCurrencyCode(currentUser?.currency ?? currency);
+            if (!currentUser || !currentCurrency) {
+                return "Set up your account currency first — send /start";
+            }
+
+            const requestedCurrency = normalizeCurrencyCode(input.currency ?? currentCurrency);
+            if (!requestedCurrency) {
+                return `I couldn't read that currency code. Your account currency is ${currentCurrency}, so send it again without a different currency.`;
+            }
+
+            if (requestedCurrency !== currentCurrency) {
+                return `I saw ${requestedCurrency}, but your account currency is ${currentCurrency}. I didn't log it — confirm the currency first.`;
+            }
+
+            const dedupeKey = `${input.description}|${input.amount}|${currentCurrency}`;
             if (loggedThisRun.has(dedupeKey)) {
                 return "Already logged this expense \u2014 skipping duplicate";
             }
@@ -92,7 +115,7 @@ export function createAgentTools(env: Env, userId: number, telegramId: number, t
                 userId,
                 eventId,
                 amountMinor,
-                input.currency,
+                currentCurrency,
                 input.description,
                 input.tags,
                 occurredAtUtc,
@@ -112,7 +135,7 @@ export function createAgentTools(env: Env, userId: number, telegramId: number, t
                 console.error("[TOOL:log_expense] Vectorize indexing failed (non-fatal):", e);
             }
 
-            return `Logged ${input.currency} ${input.amount.toFixed(2)} \u2014 ${input.description} (${formatTags(input.tags)}). ID #${expenseId}`;
+            return `Logged ${currentCurrency} ${input.amount.toFixed(2)} \u2014 ${input.description} (${formatTags(input.tags)}). ID #${expenseId}`;
         },
     });
 

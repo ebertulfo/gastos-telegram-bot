@@ -12,6 +12,7 @@ describe("looksLikeQuestion", () => {
         expect(looksLikeQuestion("List my expenses")).toBe(true);
         expect(looksLikeQuestion("What did I spend this week")).toBe(true);
         expect(looksLikeQuestion("Compare this week vs last week")).toBe(true);
+        expect(looksLikeQuestion("If I keep at this, how much will I spend this month")).toBe(true);
     });
 
     it("does not flag expense logs", () => {
@@ -23,9 +24,12 @@ describe("looksLikeQuestion", () => {
 
 describe("getAckMessage", () => {
     it("returns a string for text type", () => {
-        const msg = getAckMessage("text");
-        expect(typeof msg).toBe("string");
-        expect(msg.length).toBeGreaterThan(0);
+        for (let i = 0; i < 20; i++) {
+            const msg = getAckMessage("text");
+            expect(typeof msg).toBe("string");
+            expect(msg.length).toBeGreaterThan(0);
+            expect(msg).not.toBe("Noted!");
+        }
     });
 
     it("returns a string for photo type", () => {
@@ -55,6 +59,7 @@ describe("getAckMessage", () => {
             expect(msg).not.toContain("check");
             expect(msg).not.toContain("look");
             expect(msg).not.toContain("pull");
+            expect(msg).not.toBe("Noted!");
         }
     });
 

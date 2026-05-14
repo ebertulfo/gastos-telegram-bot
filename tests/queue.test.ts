@@ -66,6 +66,22 @@ vi.mock("../src/db/quotas", () => ({
   incrementTokenUsage: vi.fn().mockResolvedValue(undefined),
 }));
 
+const userMockState = vi.hoisted(() => ({
+  currentUser: {
+    id: 7,
+    telegram_user_id: 7,
+    telegram_chat_id: 12345,
+    timezone: "Asia/Manila" as string | null,
+    currency: "PHP" as string | null,
+    onboarding_step: "completed",
+    tier: "free" as "free" | "premium",
+  },
+}));
+
+vi.mock("../src/db/users", () => ({
+  getUserById: vi.fn().mockImplementation(async () => userMockState.currentUser),
+}));
+
 // Mock transcription
 vi.mock("../src/ai/openai", () => ({
   transcribeR2Audio: vi.fn().mockResolvedValue("coffee 5 dollars"),
@@ -99,6 +115,15 @@ function createEnv(): Env {
 describe("queue processMessage via SDK agent", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    userMockState.currentUser = {
+      id: 7,
+      telegram_user_id: 7,
+      telegram_chat_id: 12345,
+      timezone: "Asia/Manila",
+      currency: "PHP",
+      onboarding_step: "completed",
+      tier: "free",
+    };
   });
 
   it("processes a text message through the agent and acks", async () => {
@@ -139,6 +164,55 @@ describe("queue processMessage via SDK agent", () => {
     const managerInstance = vi.mocked(StreamingReplyManager).mock.results[0].value;
     expect(managerInstance.finalize).toHaveBeenCalledWith(
       "Logged: PHP 150.00 | Food | lunch",
+    );
+  });
+
+  it("reloads current user profile instead of trusting queued profile fields", async () => {
+    const { createGastosAgent } = await import("../src/ai/agent");
+    const { checkAndRefreshTokenQuota } = await import("../src/db/quotas");
+    userMockState.currentUser = {
+      id: 7,
+      telegram_user_id: 7,
+      telegram_chat_id: 12345,
+      timezone: "Asia/Singapore",
+      currency: "SGD",
+      onboarding_step: "completed",
+      tier: "premium",
+    };
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const env = createEnv();
+
+    const body: ParseQueueMessage = {
+      userId: 7,
+      telegramId: 12345,
+      timezone: "Asia/Manila",
+      currency: "PHP",
+      tier: "free",
+      text: "coffee 150",
+    };
+
+    await handleParseQueueBatch(
+      {
+        messages: [{ body, ack, retry }],
+      } as unknown as MessageBatch<ParseQueueMessage>,
+      env,
+      { waitUntil: vi.fn() } as unknown as ExecutionContext,
+    );
+
+    expect(ack).toHaveBeenCalled();
+    expect(checkAndRefreshTokenQuota).toHaveBeenCalledWith(env.DB, 7, 12345, "premium");
+    expect(createGastosAgent).toHaveBeenCalledWith(
+      env,
+      7,
+      12345,
+      "Asia/Singapore",
+      "SGD",
+      undefined,
+      undefined,
+      [],
+      false,
     );
   });
 
@@ -316,6 +390,41 @@ describe("queue processMessage via SDK agent", () => {
         }),
       ]),
       expect.objectContaining({ maxTurns: 10, stream: true }),
+    );
+  });
+
+  it("does not run the agent when a photo message has no R2 object key", async () => {
+    const { run } = await import("@openai/agents");
+    const { sendTelegramChatMessage } = await import("../src/telegram/messages");
+
+    const ack = vi.fn();
+    const retry = vi.fn();
+    const env = createEnv();
+
+    const body: ParseQueueMessage = {
+      userId: 7,
+      telegramId: 12345,
+      timezone: "Asia/Manila",
+      currency: "PHP",
+      tier: "free",
+      mediaType: "photo",
+    };
+
+    await handleParseQueueBatch(
+      {
+        messages: [{ body, ack, retry }],
+      } as unknown as MessageBatch<ParseQueueMessage>,
+      env,
+      { waitUntil: vi.fn() } as unknown as ExecutionContext,
+    );
+
+    expect(ack).toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(sendTelegramChatMessage).toHaveBeenCalledWith(
+      env,
+      12345,
+      expect.stringContaining("image"),
     );
   });
 });

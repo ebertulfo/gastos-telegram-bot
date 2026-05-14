@@ -109,16 +109,7 @@ export async function handleTelegramWebhook(c: Context<{ Bindings: Env }>) {
       return c.json({ status: "rate_limited" }, 429);
     }
 
-    // Send contextual ack message immediately to reduce perceived latency
     const messageType: "photo" | "voice" | "text" = update.message.photo ? "photo" : update.message.voice ? "voice" : "text";
-    const ackText = getAckMessage(messageType, update.message.text);
-    try {
-      c.executionCtx.waitUntil(
-        sendTelegramChatMessage(c.env, chatId, ackText).catch(() => {})
-      );
-    } catch {
-      // No ExecutionContext in tests — fire-and-forget is best-effort
-    }
 
     // Content-based dedup: skip if same user sent identical text in last 30 seconds
     // (catches rapid re-taps when bot appears slow)
@@ -141,6 +132,16 @@ export async function handleTelegramWebhook(c: Context<{ Bindings: Env }>) {
       return persistSourceEvent(c.env, user.id, update);
     });
     let uploadedR2ObjectKey: string | null = null;
+
+    // Send contextual ack only after raw event persistence succeeds.
+    const ackText = getAckMessage(messageType, update.message.text);
+    try {
+      c.executionCtx.waitUntil(
+        sendTelegramChatMessage(c.env, chatId, ackText).catch(() => {})
+      );
+    } catch {
+      // No ExecutionContext in tests — fire-and-forget is best-effort
+    }
 
     if (!sourceEvent.duplicate) {
       try {
