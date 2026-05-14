@@ -91,3 +91,12 @@ Use this file as a lightweight ADR log.
 - Context: Multimodal parsing must remain asynchronous and production-safe, even when AI credentials or media objects are unavailable.
 - Decision: Queue parser uses OpenAI audio transcription for voice and OpenAI vision extraction for photo when `OPENAI_API_KEY` and media are present, otherwise marks parse result as unprocessed.
 - Consequences: Bot remains resilient with explicit parse states; extraction quality improves automatically when AI is configured.
+
+## D-010
+
+- ID: `D-010`
+- Date: `2026-05-14`
+- Status: `accepted`
+- Context: Audit logs showed chat history and assistant confirmations can diverge from durable expense rows and current account settings.
+- Decision: Treat current `users` rows as the source of truth for AI queue processing and write tools. Queue payloads and chat history are advisory only; assistant financial summaries/confirmations are filtered from future LLM context, and currency mismatches block expense insertion.
+- Consequences: The bot may ask for confirmation instead of logging a foreign-currency expense, but account settings can no longer be silently overridden by stale context or model-supplied currency.

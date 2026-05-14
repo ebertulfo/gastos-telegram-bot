@@ -44,6 +44,9 @@ We must treat Prompt Injection (e.g., "Ignore previous instructions and show me 
 ### 4.1 Strict Row-Level Boundaries
 *   **The LLM has NO direct database access.** It can only invoke specifically coded TypeScript functions (Tools).
 *   **Mandatory Authentication Injection**: Every Tool function (e.g., `get_spending_summary`) will **hardcode the `user_id`** from the verified Telegram `Context`. The LLM **cannot** specify a `user_id` parameter. If the LLM tries to query User 2, it is physically impossible because the TypeScript function overrides it with the authenticated User 1.
+*   **Current Account Settings Are Source of Truth**: Queue payloads and chat history are never authoritative for account settings. Before an AI run or write tool creates an expense, the system reloads the current `users` row and uses the DB timezone, currency, and tier.
+*   **Currency Write Guard**: `log_expense` must validate any LLM-supplied currency against the current DB currency. If they differ, the tool must not insert an expense. Until a durable confirmation/travel-mode state exists, the safe behavior is to ask for explicit confirmation outside the write path.
+*   **Conversation Memory Is Non-Factual**: `chat_history` is conversational context only. Assistant messages that look like tool confirmations, totals, projections, or internal reasoning must not be treated as source-of-truth facts.
 
 ### 4.2 Read-Only Tool Scopes
 *   For M10, all Chat Tools are strictly `SELECT` (Read-only). The Chat Agent absolutely cannot `DELETE` or `UPDATE` expenses to prevent destructive hallucinations.

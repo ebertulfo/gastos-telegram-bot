@@ -61,10 +61,10 @@ describe("D1Session", () => {
             ]);
         });
 
-        it("maps mixed conversation correctly", async () => {
+        it("keeps non-factual assistant conversation context", async () => {
             const { db } = mockDb([
                 { role: "user", content: "how much did I spend?" },
-                { role: "assistant", content: "You spent $50." },
+                { role: "assistant", content: "I can help with that." },
             ]);
             const session = new D1Session(db, 42);
             const items = await session.getItems();
@@ -73,7 +73,7 @@ describe("D1Session", () => {
             expect(items[1]).toEqual({
                 role: "assistant",
                 status: "completed",
-                content: [{ type: "output_text", text: "You spent $50." }],
+                content: [{ type: "output_text", text: "I can help with that." }],
             });
         });
 
@@ -124,13 +124,22 @@ describe("D1Session", () => {
             expect(items).toHaveLength(0);
         });
 
-        it("preserves assistant messages containing confirmation words mid-text", async () => {
+        it("filters factual assistant summaries from history", async () => {
             const { db } = mockDb([
                 { role: "assistant", content: "You spent SGD 50 today. Logged expenses include food and transport." },
             ]);
             const session = new D1Session(db, 42);
             const items = await session.getItems();
-            expect(items).toHaveLength(1);
+            expect(items).toHaveLength(0);
+        });
+
+        it("filters leaked internal reasoning from history", async () => {
+            const { db } = mockDb([
+                { role: "assistant", content: "We have context. The user already added this expense." },
+            ]);
+            const session = new D1Session(db, 42);
+            const items = await session.getItems();
+            expect(items).toHaveLength(0);
         });
     });
 
@@ -220,6 +229,21 @@ describe("D1Session", () => {
                     role: "assistant",
                     status: "completed",
                     content: [{ type: "output_text", text: "Deleted lunch expense" }],
+                },
+            ]);
+            expect(prepare).not.toHaveBeenCalledWith(
+                expect.stringContaining("INSERT INTO chat_history")
+            );
+        });
+
+        it("skips assistant summaries with currency totals", async () => {
+            const { db, prepare } = mockDb();
+            const session = new D1Session(db, 42);
+            await session.addItems([
+                {
+                    role: "assistant",
+                    status: "completed",
+                    content: [{ type: "output_text", text: "This week — SGD 68.73 (4 expenses)" }],
                 },
             ]);
             expect(prepare).not.toHaveBeenCalledWith(

@@ -22,6 +22,18 @@ export async function getUserByTelegramUserId(env: Env, telegramUserId: number):
   return row ?? null;
 }
 
+export async function getUserById(env: Env, userId: number): Promise<UserRecord | null> {
+  const row = await env.DB.prepare(
+    `SELECT id, telegram_user_id, telegram_chat_id, timezone, currency, onboarding_step, tier
+     FROM users
+     WHERE id = ?`
+  )
+    .bind(userId)
+    .first<UserRecord>();
+
+  return row ?? null;
+}
+
 export async function upsertUserForStart(
   env: Env,
   telegramUserId: number,

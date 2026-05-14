@@ -36,7 +36,6 @@ const ACK_MESSAGES: Record<MessageType, string[]> = {
         "One sec...",
         "Working on it...",
         "One moment...",
-        "Noted!",
         "Give me a sec...",
     ],
 };
@@ -54,7 +53,7 @@ const QUESTION_ACK_MESSAGES = [
     "Hmm, let me check...",
 ];
 
-const QUESTION_PATTERN = /^(how|what|when|where|which|who|why|did|is|are|was|were|do|does|can|will|show|list|tell|give|compare|any)\b/i;
+const QUESTION_PATTERN = /^(how|what|when|where|which|who|why|if|did|is|are|was|were|do|does|can|will|show|list|tell|give|compare|any)\b/i;
 
 /**
  * Detects whether a text message is likely a question/query rather than an expense log.

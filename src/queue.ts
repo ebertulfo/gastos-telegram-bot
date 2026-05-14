@@ -11,6 +11,7 @@ import { checkAndRefreshTokenQuota, incrementTokenUsage } from "./db/quotas";
 import { createTracer } from "./tracer";
 import type { ITracer } from "./tracer";
 import { agentTraceProcessor } from "./ai/agent-trace-processor";
+import { getUserById } from "./db/users";
 import type { Env, ParseQueueMessage } from "./types";
 
 addTraceProcessor(agentTraceProcessor);
@@ -48,12 +49,53 @@ async function processMessage(
   tracer: ITracer,
   traceId: string,
 ): Promise<void> {
-  const { userId, telegramId, timezone, currency, tier } = body;
+  const { userId } = body;
 
   // Record queue wait time (time between webhook enqueue and queue dequeue)
   if (body.enqueuedAtUtc) {
     const waitMs = Date.now() - new Date(body.enqueuedAtUtc).getTime();
     tracer.record(traceId, "queue.wait_time", userId, waitMs);
+  }
+
+  const currentUser = await tracer.span(traceId, "queue.user_profile", userId, async () => {
+    return getUserById(env, userId);
+  }, {
+    queuedTimezone: body.timezone,
+    queuedCurrency: body.currency,
+    queuedTier: body.tier,
+  });
+
+  if (!currentUser) {
+    await sendTelegramChatMessage(env, body.telegramId, "Set up first — send /start");
+    return;
+  }
+
+  const timezone = currentUser.timezone;
+  const currency = currentUser.currency;
+  const tier = currentUser.tier;
+  const telegramId = currentUser.telegram_chat_id ?? body.telegramId;
+
+  if (
+    timezone !== body.timezone ||
+    currency !== body.currency ||
+    tier !== body.tier ||
+    telegramId !== body.telegramId
+  ) {
+    tracer.record(traceId, "queue.profile_refreshed", userId, 0, {
+      queuedTimezone: body.timezone,
+      dbTimezone: timezone,
+      queuedCurrency: body.currency,
+      dbCurrency: currency,
+      queuedTier: body.tier,
+      dbTier: tier,
+      queuedTelegramId: body.telegramId,
+      dbTelegramId: telegramId,
+    });
+  }
+
+  if (!timezone || !currency) {
+    await sendTelegramChatMessage(env, telegramId, "Set up first — send /start");
+    return;
   }
 
   // 1. Check quota + send typing indicator in parallel (typing is best-effort)
@@ -80,6 +122,18 @@ async function processMessage(
   // 3. Pre-process media into agent input
   let agentInput: string | AgentInputItem[];
   let inputSummaryForLog: string; // Redacted version for audit log (no base64 blobs)
+
+  if (body.mediaType === "voice" && !body.r2ObjectKey) {
+    tracer.record(traceId, "queue.media_missing", userId, 0, { mediaType: "voice" });
+    await sendTelegramChatMessage(env, telegramId, "Couldn't load that voice message — try sending it again");
+    return;
+  }
+
+  if (body.mediaType === "photo" && !body.r2ObjectKey) {
+    tracer.record(traceId, "queue.media_missing", userId, 0, { mediaType: "photo" });
+    await sendTelegramChatMessage(env, telegramId, "Couldn't load that image — try sending it again");
+    return;
+  }
 
   if (body.mediaType === "voice" && body.r2ObjectKey) {
     // Voice: transcribe via Whisper, then pass transcript as string

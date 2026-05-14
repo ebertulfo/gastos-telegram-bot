@@ -12,10 +12,22 @@ import {
  * These cause the model to pattern-match instead of calling tools.
  */
 const CONFIRMATION_PREFIXES = ["Logged ", "Updated ", "Deleted "];
+const UNSAFE_ASSISTANT_PATTERNS = [
+    /\b[A-Z]{3}\s+\d+(?:\.\d{2})?\b/,
+    /\b\d+\s+(?:expenses?|transactions?)\b/i,
+    /\b(?:spent|total|average|projection|projected|top tag|top category)\b/i,
+    /\b(?:account currency|default currency|timezone|tier)\b/i,
+    /\b(?:we have context|tool call|function_call|raw response)\b/i,
+];
 
 function isToolConfirmation(role: string, text: string): boolean {
     if (role !== "assistant") return false;
     return CONFIRMATION_PREFIXES.some(prefix => text.startsWith(prefix));
+}
+
+function isUnsafeAssistantHistory(role: string, text: string): boolean {
+    if (role !== "assistant") return false;
+    return isToolConfirmation(role, text) || UNSAFE_ASSISTANT_PATTERNS.some(pattern => pattern.test(text));
 }
 
 /**
@@ -95,7 +107,7 @@ export class D1Session implements Session {
             limit ?? this.defaultLimit
         );
         return history
-            .filter(row => !isToolConfirmation(row.role, row.content))
+            .filter(row => !isUnsafeAssistantHistory(row.role, row.content))
             .map(rowToItem);
     }
 
@@ -103,7 +115,7 @@ export class D1Session implements Session {
         const writes = items
             .map(item => ({ role: extractRole(item), text: extractText(item) }))
             .filter((w): w is { role: ChatRole; text: string } =>
-                !!w.role && !!w.text && !isToolConfirmation(w.role, w.text)
+                !!w.role && !!w.text && !isUnsafeAssistantHistory(w.role, w.text)
             );
 
         await Promise.all(
